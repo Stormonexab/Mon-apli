@@ -1,0 +1,332 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d9488">
+<title>PharmaGest</title>
+<style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:Arial,sans-serif;background:#f1f5f9;color:#0f172a}
+header{background:#0d9488;color:#fff;padding:12px 16px;display:flex;justify-content:space-between;align-items:center;position:sticky;top:0;z-index:5}
+header h1{font-size:18px}
+nav{display:flex;overflow-x:auto;background:#fff;border-bottom:1px solid #cbd5e1}
+nav button{flex:0 0 auto;padding:12px 14px;border:none;background:none;font-size:14px;color:#334155;border-bottom:3px solid transparent}
+nav button.on{color:#0d9488;border-bottom-color:#0d9488;font-weight:bold}
+main{padding:14px;max-width:900px;margin:auto}
+.card{background:#fff;border-radius:10px;padding:14px;margin-bottom:12px;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px}
+.kpi{background:#fff;border-radius:10px;padding:14px;text-align:center;box-shadow:0 1px 3px rgba(0,0,0,.1)}
+.kpi b{display:block;font-size:22px;color:#0d9488}
+input,select{width:100%;padding:10px;margin:4px 0 10px;border:1px solid #cbd5e1;border-radius:8px;font-size:15px}
+button.btn{background:#0d9488;color:#fff;border:none;padding:11px 16px;border-radius:8px;font-size:15px;margin:2px 0}
+button.red{background:#dc2626}
+button.small{padding:6px 10px;font-size:13px}
+table{width:100%;border-collapse:collapse;font-size:14px}
+th,td{text-align:left;padding:7px 4px;border-bottom:1px solid #e2e8f0}
+.alert{color:#dc2626;font-weight:bold}
+.warn{color:#d97706;font-weight:bold}
+.msg{padding:10px;border-radius:8px;margin-bottom:10px;background:#fef3c7}
+.login{max-width:360px;margin:60px auto;padding:0 14px}
+.recu{border:2px dashed #94a3b8;padding:12px;background:#fff;font-family:monospace;font-size:13px}
+</style>
+</head>
+<body>
+<div id="app"></div>
+<script>
+/* ===== PARTIE 1 : BASE DE DONNEES (localStorage) ===== */
+const CLE='pharmagest_db';
+function charger(){
+  let d=localStorage.getItem(CLE);
+  if(d) return JSON.parse(d);
+  const init={
+    users:[
+      {id:1,nom:'Caissière',login:'caisse',mdp:'1234',role:'caissiere'},
+      {id:2,nom:'Pharmacien',login:'pharma',mdp:'1234',role:'pharmacien'},
+      {id:3,nom:'Magasinier',login:'stock',mdp:'1234',role:'magasinier'},
+      {id:4,nom:'Gestionnaire clients',login:'clients',mdp:'1234',role:'gestclients'},
+      {id:5,nom:'Gérant',login:'gerant',mdp:'1234',role:'gerant'}
+    ],
+    meds:[
+      {id:1,code:'PARA500',nom:'Paracétamol',principe:'Paracétamol',dosage:'500 mg',forme:'Comprimé',prix:500,stock:120,seuil:20,peremption:'2027-06-30'},
+      {id:2,code:'AMOX500',nom:'Amoxicilline',principe:'Amoxicilline',dosage:'500 mg',forme:'Gélule',prix:1500,stock:15,seuil:20,peremption:'2027-01-20'},
+      {id:3,code:'IBU400',nom:'Ibuprofène',principe:'Ibuprofène',dosage:'400 mg',forme:'Comprimé',prix:800,stock:60,seuil:15,peremption:'2026-11-30'}
+    ],
+    clients:[{id:1,nom:'Client comptoir',tel:''}],
+    ventes:[],
+    mouvements:[],
+    fournisseurs:[{id:1,nom:'Fournisseur principal',tel:''}],
+    seq:{med:4,client:2,vente:1,user:6,mvt:1,four:2}
+  };
+  localStorage.setItem(CLE,JSON.stringify(init));
+  return init;
+}
+let DB=charger();
+function sauver(){localStorage.setItem(CLE,JSON.stringify(DB));}
+let user=null, page='', panier=[], info='';
+const FCFA=n=>Number(n).toLocaleString('fr-FR')+' FCFA';
+const aujourdhui=()=>new Date().toISOString().slice(0,10);
+const $=id=>document.getElementById(id);
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function nomMed(id){const m=DB.meds.find(x=>x.id==id);return m?m.nom:'?';}
+function nomClient(id){const c=DB.clients.find(x=>x.id==id);return c?c.nom:'?';}
+/* ===== FIN PARTIE 1 ===== */
+
+/* ===== PARTIE 2 : CONNEXION, MENU PAR ROLE, TABLEAU DE BORD, MEDICAMENTS ===== */
+const MENUS={
+  caissiere:[['vente','Vente'],['historique','Historique']],
+  pharmacien:[['dashboard','Tableau de bord'],['meds','Médicaments'],['stock','Stocks'],['historique','Ventes']],
+  magasinier:[['stock','Stocks'],['mouvements','Mouvements']],
+  gestclients:[['clients','Clients']],
+  gerant:[['dashboard','Tableau de bord'],['meds','Médicaments'],['stock','Stocks'],['vente','Vente'],['clients','Clients'],['rapports','Rapports'],['utilisateurs','Utilisateurs']]
+};
+const DEPART={caissiere:'vente',pharmacien:'dashboard',magasinier:'stock',gestclients:'clients',gerant:'dashboard'};
+
+function pageConnexion(){
+  $('app').innerHTML='<div class="login"><div class="card"><h2 style="color:#0d9488;margin-bottom:10px">PharmaGest</h2>'
+  +(info?'<div class="msg">'+esc(info)+'</div>':'')
+  +'<label>Identifiant</label><input id="lg" autocapitalize="none">'
+  +'<label>Mot de passe</label><input id="pw" type="password">'
+  +'<button class="btn" style="width:100%" onclick="connecter()">Se connecter</button>'
+  +'<p style="font-size:12px;margin-top:12px;color:#64748b">Comptes de test (mot de passe 1234) : caisse, pharma, stock, clients, gerant</p>'
+  +'</div></div>';
+}
+function connecter(){
+  const u=DB.users.find(x=>x.login===$('lg').value.trim()&&x.mdp===$('pw').value);
+  if(!u){info='Identifiant ou mot de passe incorrect.';pageConnexion();return;}
+  user=u;info='';page=DEPART[u.role];afficher();
+}
+function deconnecter(){user=null;panier=[];info='';pageConnexion();}
+function aller(p){page=p;info='';afficher();}
+
+function afficher(){
+  if(!user){pageConnexion();return;}
+  const menu=MENUS[user.role];
+  if(!menu.some(m=>m[0]===page)) page=menu[0][0];
+  let h='<header><h1>PharmaGest</h1><span>'+esc(user.nom)+' <button class="btn small red" onclick="deconnecter()">Sortir</button></span></header><nav>';
+  menu.forEach(m=>{h+='<button class="'+(m[0]===page?'on':'')+'" onclick="aller(\''+m[0]+'\')">'+m[1]+'</button>';});
+  h+='</nav><main id="contenu"></main>';
+  $('app').innerHTML=h;
+  const rendu={dashboard:pageDashboard,meds:pageMeds,stock:pageStock,vente:pageVente,historique:pageHistorique,clients:pageClients,mouvements:pageMouvements,rapports:pageRapports,utilisateurs:pageUtilisateurs};
+  $('contenu').innerHTML=(info?'<div class="msg">'+esc(info)+'</div>':'')+rendu[page]();
+}
+
+/* ---- Tableau de bord ---- */
+function estPerime(m){return m.peremption&&m.peremption<aujourdhui();}
+function bientotPerime(m){
+  if(!m.peremption) return false;
+  const limite=new Date();limite.setDate(limite.getDate()+90);
+  return !estPerime(m)&&m.peremption<=limite.toISOString().slice(0,10);
+}
+function pageDashboard(){
+  const total=DB.ventes.reduce((s,v)=>s+v.total,0);
+  const jour=DB.ventes.filter(v=>v.date.slice(0,10)===aujourdhui()).reduce((s,v)=>s+v.total,0);
+  const bas=DB.meds.filter(m=>m.stock<=m.seuil);
+  const per=DB.meds.filter(m=>estPerime(m)||bientotPerime(m));
+  let h='<div class="grid">'
+  +'<div class="kpi"><b>'+DB.meds.length+'</b>Médicaments</div>'
+  +'<div class="kpi"><b>'+DB.ventes.length+'</b>Ventes</div>'
+  +'<div class="kpi"><b>'+FCFA(jour)+'</b>Ventes du jour</div>'
+  +'<div class="kpi"><b>'+FCFA(total)+'</b>Chiffre total</div></div>';
+  h+='<div class="card"><h3>Stocks bas ou en rupture</h3>';
+  h+=bas.length?'<table>'+bas.map(m=>'<tr><td>'+esc(m.nom)+'</td><td class="'+(m.stock==0?'alert':'warn')+'">'+m.stock+' (seuil '+m.seuil+')</td></tr>').join('')+'</table>':'<p>Aucun.</p>';
+  h+='</div><div class="card"><h3>Périmés ou proches de la péremption</h3>';
+  h+=per.length?'<table>'+per.map(m=>'<tr><td>'+esc(m.nom)+'</td><td class="'+(estPerime(m)?'alert':'warn')+'">'+m.peremption+(estPerime(m)?' (périmé)':' (bientôt)')+'</td></tr>').join('')+'</table>':'<p>Aucun.</p>';
+  return h+'</div>';
+}
+
+/* ---- Medicaments ---- */
+let rechMed='', editMed=null;
+function pageMeds(){
+  const peut=user.role==='pharmacien'||user.role==='gerant';
+  const liste=DB.meds.filter(m=>(m.nom+' '+m.code).toLowerCase().includes(rechMed.toLowerCase()));
+  let h='<div class="card"><input id="rm" placeholder="Rechercher par nom ou code" value="'+esc(rechMed)+'" oninput="rechMed=this.value;afficher();$(\'rm\').focus();$(\'rm\').setSelectionRange(rechMed.length,rechMed.length)"></div>';
+  if(peut){
+    const m=editMed?DB.meds.find(x=>x.id==editMed):{code:'',nom:'',principe:'',dosage:'',forme:'',prix:'',stock:0,seuil:10,peremption:''};
+    h+='<div class="card"><h3>'+(editMed?'Modifier':'Ajouter')+' un médicament</h3>'
+    +'<input id="mc" placeholder="Code" value="'+esc(m.code)+'">'
+    +'<input id="mn" placeholder="Nom" value="'+esc(m.nom)+'">'
+    +'<input id="mp" placeholder="Principe actif" value="'+esc(m.principe)+'">'
+    +'<input id="md" placeholder="Dosage (ex : 500 mg)" value="'+esc(m.dosage)+'">'
+    +'<input id="mf" placeholder="Forme (comprimé, sirop...)" value="'+esc(m.forme)+'">'
+    +'<input id="mx" type="number" placeholder="Prix en FCFA" value="'+esc(m.prix)+'">'
+    +'<input id="ms" type="number" placeholder="Seuil minimal" value="'+esc(m.seuil)+'">'
+    +'<label>Date de péremption</label><input id="mpe" type="date" value="'+esc(m.peremption)+'">'
+    +'<button class="btn" onclick="enregMed()">Enregistrer</button> '
+    +(editMed?'<button class="btn red" onclick="editMed=null;afficher()">Annuler</button>':'')+'</div>';
+  }
+  h+='<div class="card"><table><tr><th>Nom</th><th>Dosage</th><th>Prix</th><th>Stock</th>'+(peut?'<th></th>':'')+'</tr>';
+  liste.forEach(m=>{
+    h+='<tr><td>'+esc(m.nom)+'<br><small>'+esc(m.code)+' - '+esc(m.forme)+'</small></td><td>'+esc(m.dosage)+'</td><td>'+FCFA(m.prix)+'</td><td class="'+(m.stock<=m.seuil?'alert':'')+'">'+m.stock+'</td>'
+    +(peut?'<td><button class="btn small" onclick="editMed='+m.id+';afficher();window.scrollTo(0,0)">Modifier</button></td>':'')+'</tr>';
+  });
+  return h+'</table></div>';
+}
+function enregMed(){
+  const code=$('mc').value.trim(), nom=$('mn').value.trim(), prix=Number($('mx').value);
+  if(!code||!nom||!(prix>0)){info='Code, nom et prix (supérieur à 0) sont obligatoires.';afficher();return;}
+  if(DB.meds.some(x=>x.code===code&&x.id!=editMed)){info='Ce code existe déjà.';afficher();return;}
+  const o={code:code,nom:nom,principe:$('mp').value.trim(),dosage:$('md').value.trim(),forme:$('mf').value.trim(),prix:prix,seuil:Number($('ms').value)||0,peremption:$('mpe').value};
+  if(editMed){Object.assign(DB.meds.find(x=>x.id==editMed),o);}
+  else{DB.meds.push(Object.assign({id:DB.seq.med++,stock:0},o));}
+  sauver();editMed=null;info='Médicament enregistré.';afficher();
+}
+/* ===== FIN PARTIE 2 ===== */
+
+/* ===== PARTIE 3 : STOCKS, VENTE, HISTORIQUE, CLIENTS, MOUVEMENTS, RAPPORTS, UTILISATEURS ===== */
+
+/* ---- Stocks (entrees) ---- */
+function pageStock(){
+  const peutEntrer=user.role==='magasinier'||user.role==='gerant';
+  let h='';
+  if(peutEntrer){
+    h+='<div class="card"><h3>Entrée de stock</h3>'
+    +'<select id="se">'+DB.meds.map(m=>'<option value="'+m.id+'">'+esc(m.nom)+' (stock '+m.stock+')</option>').join('')+'</select>'
+    +'<input id="sq" type="number" min="1" placeholder="Quantité reçue">'
+    +'<select id="sf">'+DB.fournisseurs.map(f=>'<option value="'+f.id+'">'+esc(f.nom)+'</option>').join('')+'</select>'
+    +'<button class="btn" onclick="entreeStock()">Enregistrer l\'entrée</button></div>'
+    +'<div class="card"><h3>Nouveau fournisseur</h3><input id="fn" placeholder="Nom du fournisseur"><input id="ft" placeholder="Téléphone">'
+    +'<button class="btn" onclick="ajoutFournisseur()">Ajouter</button></div>';
+  }
+  h+='<div class="card"><h3>Quantités disponibles</h3><table><tr><th>Médicament</th><th>Stock</th><th>Seuil</th><th>État</th></tr>';
+  DB.meds.forEach(m=>{
+    let etat='OK',cl='';
+    if(m.stock==0){etat='Rupture';cl='alert';}else if(m.stock<=m.seuil){etat='Stock bas';cl='warn';}
+    h+='<tr><td>'+esc(m.nom)+'</td><td>'+m.stock+'</td><td>'+m.seuil+'</td><td class="'+cl+'">'+etat+'</td></tr>';
+  });
+  return h+'</table></div>';
+}
+function entreeStock(){
+  const id=Number($('se').value), q=Number($('sq').value);
+  if(!Number.isInteger(q)||q<=0){info='La quantité doit être un nombre entier supérieur à 0.';afficher();return;}
+  const m=DB.meds.find(x=>x.id===id);
+  m.stock+=q;
+  DB.mouvements.push({id:DB.seq.mvt++,date:new Date().toISOString(),medId:id,type:'ENTREE',qte:q,motif:'Livraison - '+nomFournisseur(Number($('sf').value)),par:user.nom});
+  sauver();info='Entrée enregistrée : +'+q+' '+m.nom+'.';afficher();
+}
+function nomFournisseur(id){const f=DB.fournisseurs.find(x=>x.id===id);return f?f.nom:'?';}
+function ajoutFournisseur(){
+  const n=$('fn').value.trim();
+  if(!n){info='Le nom du fournisseur est obligatoire.';afficher();return;}
+  DB.fournisseurs.push({id:DB.seq.four++,nom:n,tel:$('ft').value.trim()});
+  sauver();info='Fournisseur ajouté.';afficher();
+}
+
+/* ---- Mouvements ---- */
+function pageMouvements(){
+  const l=DB.mouvements.slice().reverse();
+  let h='<div class="card"><h3>Historique des mouvements</h3>';
+  if(!l.length) return h+'<p>Aucun mouvement.</p></div>';
+  h+='<table><tr><th>Date</th><th>Médicament</th><th>Type</th><th>Qté</th></tr>';
+  l.forEach(x=>{h+='<tr><td>'+x.date.slice(0,10)+'</td><td>'+esc(nomMed(x.medId))+'<br><small>'+esc(x.motif)+'</small></td><td>'+x.type+'</td><td>'+(x.type==='ENTREE'?'+':'-')+x.qte+'</td></tr>';});
+  return h+'</table></div>';
+}
+
+/* ---- Vente et encaissement ---- */
+let rechVente='', dernierRecu=null;
+function pageVente(){
+  const liste=DB.meds.filter(m=>(m.nom+' '+m.code).toLowerCase().includes(rechVente.toLowerCase()));
+  let h='';
+  if(dernierRecu) h+=recuHtml(dernierRecu);
+  h+='<div class="card"><h3>Rechercher un médicament</h3>'
+  +'<input id="rv" placeholder="Nom ou code" value="'+esc(rechVente)+'" oninput="rechVente=this.value;afficher();$(\'rv\').focus();$(\'rv\').setSelectionRange(rechVente.length,rechVente.length)">'
+  +'<table>';
+  liste.forEach(m=>{
+    const dispo=m.stock>0&&!estPerime(m);
+    h+='<tr><td>'+esc(m.nom)+' '+esc(m.dosage)+'<br><small>'+FCFA(m.prix)+' - stock '+m.stock+(estPerime(m)?' - PERIME':'')+'</small></td>'
+    +'<td>'+(dispo?'<button class="btn small" onclick="ajouterPanier('+m.id+')">Ajouter</button>':'<span class="alert">Indisponible</span>')+'</td></tr>';
+  });
+  h+='</table></div>';
+  h+='<div class="card"><h3>Panier</h3>';
+  if(!panier.length) return h+'<p>Panier vide.</p></div>';
+  let total=0;
+  h+='<table><tr><th>Médicament</th><th>Qté</th><th>Total</th><th></th></tr>';
+  panier.forEach((l,i)=>{
+    const m=DB.meds.find(x=>x.id===l.medId);total+=m.prix*l.qte;
+    h+='<tr><td>'+esc(m.nom)+'</td><td><input type="number" min="1" value="'+l.qte+'" style="width:70px;margin:0" onchange="changerQte('+i+',this.value)"></td><td>'+FCFA(m.prix*l.qte)+'</td><td><button class="btn small red" onclick="panier.splice('+i+',1);afficher()">X</button></td></tr>';
+  });
+  h+='</table><h3 style="margin:10px 0">Total : '+FCFA(total)+'</h3>'
+  +'<label>Client</label><select id="vc">'+DB.clients.map(c=>'<option value="'+c.id+'">'+esc(c.nom)+'</option>').join('')+'</select>'
+  +'<label>Montant donné par le client</label><input id="vm" type="number" placeholder="Montant reçu en FCFA">'
+  +'<button class="btn" onclick="validerVente()">Valider la vente</button></div>';
+  return h;
+}
+function ajouterPanier(id){
+  const m=DB.meds.find(x=>x.id===id);
+  const l=panier.find(x=>x.medId===id);
+  const deja=l?l.qte:0;
+  if(deja+1>m.stock){info='Stock insuffisant pour '+m.nom+' (disponible : '+m.stock+').';afficher();return;}
+  if(l) l.qte++; else panier.push({medId:id,qte:1});
+  info='';afficher();
+}
+function changerQte(i,v){
+  const q=Number(v), l=panier[i], m=DB.meds.find(x=>x.id===l.medId);
+  if(!Number.isInteger(q)||q<=0){info='Quantité invalide.';afficher();return;}
+  if(q>m.stock){info='Quantité refusée : '+m.nom+' n\'a que '+m.stock+' en stock.';afficher();return;}
+  l.qte=q;info='';afficher();
+}
+function validerVente(){
+  /* Règle essentielle : on revérifie TOUT le stock au moment de valider */
+  for(const l of panier){
+    const m=DB.meds.find(x=>x.id===l.medId);
+    if(!Number.isInteger(l.qte)||l.qte<=0){info='Quantité invalide pour '+m.nom+'.';afficher();return;}
+    if(l.qte>m.stock){info='VENTE BLOQUÉE : '+m.nom+' - demandé '+l.qte+', disponible '+m.stock+'.';afficher();return;}
+    if(estPerime(m)){info='VENTE BLOQUÉE : '+m.nom+' est périmé.';afficher();return;}
+  }
+  let total=0;
+  panier.forEach(l=>{total+=DB.meds.find(x=>x.id===l.medId).prix*l.qte;});
+  const donne=Number($('vm').value);
+  if(!(donne>=total)){info='Montant insuffisant : il faut au moins '+FCFA(total)+'.';afficher();return;}
+  const lignes=panier.map(l=>{const m=DB.meds.find(x=>x.id===l.medId);return {medId:m.id,nom:m.nom,qte:l.qte,prix:m.prix};});
+  panier.forEach(l=>{
+    const m=DB.meds.find(x=>x.id===l.medId);
+    m.stock-=l.qte;
+    DB.mouvements.push({id:DB.seq.mvt++,date:new Date().toISOString(),medId:m.id,type:'SORTIE',qte:l.qte,motif:'Vente n°'+DB.seq.vente,par:user.nom});
+  });
+  const v={id:DB.seq.vente++,date:new Date().toISOString(),clientId:Number($('vc').value),lignes:lignes,total:total,donne:donne,monnaie:donne-total,par:user.nom};
+  DB.ventes.push(v);
+  sauver();dernierRecu=v;panier=[];info='Vente validée.';afficher();
+}
+function recuHtml(v){
+  let h='<div class="card recu"><b>REÇU n°'+v.id+'</b><br>'+v.date.slice(0,16).replace('T',' ')+'<br>Client : '+esc(nomClient(v.clientId))+'<hr>';
+  v.lignes.forEach(l=>{h+=esc(l.nom)+' x'+l.qte+' = '+FCFA(l.prix*l.qte)+'<br>';});
+  h+='<hr>TOTAL : '+FCFA(v.total)+'<br>Donné : '+FCFA(v.donne)+'<br><b>Monnaie à rendre : '+FCFA(v.monnaie)+'</b><br><br>'
+  +'<button class="btn small" onclick="dernierRecu=null;afficher()">Fermer le reçu</button></div>';
+  return h;
+}
+
+/* ---- Historique des ventes ---- */
+function pageHistorique(){
+  const l=DB.ventes.slice().reverse();
+  let h='<div class="card"><h3>Historique des ventes</h3>';
+  if(!l.length) return h+'<p>Aucune vente.</p></div>';
+  h+='<table><tr><th>N°</th><th>Date</th><th>Client</th><th>Total</th></tr>';
+  l.forEach(v=>{h+='<tr><td>'+v.id+'</td><td>'+v.date.slice(0,10)+'</td><td>'+esc(nomClient(v.clientId))+'</td><td>'+FCFA(v.total)+'</td></tr>';});
+  return h+'</table></div>';
+}
+
+/* ---- Clients ---- */
+let rechCli='', editCli=null, voirCli=null;
+function pageClients(){
+  const peut=user.role==='gestclients'||user.role==='gerant';
+  let h='<div class="card"><input id="rc" placeholder="Rechercher un client" value="'+esc(rechCli)+'" oninput="rechCli=this.value;afficher();$(\'rc\').focus();$(\'rc\').setSelectionRange(rechCli.length,rechCli.length)"></div>';
+  if(peut){
+    const c=editCli?DB.clients.find(x=>x.id==editCli):{nom:'',tel:''};
+    h+='<div class="card"><h3>'+(editCli?'Modifier':'Ajouter')+' un client</h3>'
+    +'<input id="cn" placeholder="Nom" value="'+esc(c.nom)+'"><input id="ct" placeholder="Téléphone" value="'+esc(c.tel)+'">'
+    +'<button class="btn" onclick="enregClient()">Enregistrer</button> '
+    +(editCli?'<button class="btn red" onclick="editCli=null;afficher()">Annuler</button>':'')+'</div>';
+  }
+  const liste=DB.clients.filter(c=>(c.nom+' '+c.tel).toLowerCase().includes(rechCli.toLowerCase()));
+  h+='<div class="card"><table><tr><th>Client</th><th>Achats</th><th></th></tr>';
+  liste.forEach(c=>{
+    const vs=DB.ventes.filter(v=>v.clientId===c.id);
+    h+='<tr><td>'+esc(c.nom)+'<br><small>'+esc(c.tel)+'</small></td><td>'+vs.length+' ('+FCFA(vs.reduce((s,v)=>s+v.total,0))+')</td><td>'
+    +'<button class="btn small" onclick="voirCli='+c.id+';afficher()">Historique</button> '
+    +(peut?'<button class="btn small" onclick="editCli='+c.id+';afficher();window.scrollTo(0,0)">Modifier</button>':'')+'</td></tr>';
+  });
+  h+='</table></div>';
+  if(voirCli){
+    const vs=DB.ventes.filter(v=>v.clientId===voirCli).reverse();
+    h+='<div class="card"><h3>Achats de '+esc(nomClient(voirCli))+'</h3>';
+    h+=vs.length?'<table>'+vs.map(v=>'<tr><td>'+v.date.slice(0,10)+'</td><td>'+v.lignes.map(l=>esc(l.nom)+' x'+l.qte).join(', ')+'</td><td>'+FCFA(v.total)+'</td></tr>').join('')+'</table>':'<p
